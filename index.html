@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#10231f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>今天不加班 · 横屏潜行</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#0b171c;color:#e8ebdf;font-family:system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{width:100%;height:100%;display:block;outline:none;touch-action:none}
+#loading{position:absolute;inset:0;background:radial-gradient(ellipse at 70% 20%,#274740,#0b171c 70%);display:flex;flex-direction:column;justify-content:center;padding:6vw;z-index:3}
+small{color:#7bcdb9;letter-spacing:.22em;font-size:12px}
+h1{font-size:clamp(34px,6vw,78px);line-height:1.15;margin:18px 0}
+p{color:#b3c6be;font-size:14px;line-height:1.7;margin:8px 0}
+.track{height:3px;width:min(400px,65vw);background:#31423e;margin-top:18px}
+#fill{height:100%;background:#92dfc6;width:0;transition:width .15s}
+#error{display:none;color:#ffb08d;white-space:pre-wrap;max-width:800px}
+#fullscreen{position:absolute;right:18px;bottom:14px;background:#12231edc;border:1px solid #586c64;border-radius:6px;color:#d9e7df;padding:11px 16px;min-height:44px;cursor:pointer;display:none;z-index:4;font:inherit;font-size:13px;touch-action:manipulation}
+#rotate{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 25%,#274740,#0b171c 80%);z-index:8;display:none;align-items:center;justify-content:center;flex-direction:column;padding:30px;text-align:center}
+#rotate .phone{width:100px;height:55px;border:3px solid #92dfc6;border-radius:10px;box-shadow:0 0 36px #6bac8a20;margin-bottom:30px}
+#rotate h2{font-size:26px;letter-spacing:.04em;margin:0 0 12px}
+body.portrait #rotate{display:flex}
+@media(max-height:430px){#loading{padding:5vw}h1{font-size:42px;margin:12px 0}p{font-size:13px}.track{margin-top:12px}}
+</style>
+</head>
+<body>
+<main id="stage">
+<canvas id="unity-canvas" tabindex="0" aria-label="今天不加班游戏画面"></canvas>
+<div id="loading"><small>AFTER HOURS / 18F</small><h1>今天<br>不加班。</h1><p id="load-description">正在准备你的办公室…… <span id="progress">0%</span></p><div class="track"><div id="fill"></div></div><p id="error"></p></div>
+<button id="fullscreen" type="button">全屏游玩</button>
+</main>
+<div id="rotate"><div class="phone" aria-hidden="true"></div><h2>请横屏游玩</h2><p>左手摇杆移动，右侧滑动观察。<br>横过手机，开始你的下班计划。</p></div>
+<script src="Build/WebGL-mobile-staging.loader.js"></script>
+<script>
+const canvas = document.querySelector('#unity-canvas');
+const fullscreen = document.querySelector('#fullscreen');
+const enterFullscreen = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+const canFullscreen = typeof enterFullscreen === 'function';
+function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || new URLSearchParams(location.search).get('touch') === '1';
+let unity = null;
+let wasPortrait = false;
+function updateOrientation() {
+  const portrait = touch && innerHeight > innerWidth;
+  document.body.classList.toggle('portrait', portrait);
+  if (unity && portrait && !wasPortrait) unity.SendMessage('OfficeInput', 'OnWebOrientation', 'portrait');
+  wasPortrait = portrait;
+}
+addEventListener('resize', updateOrientation);
+if (screen.orientation) screen.orientation.addEventListener('change', updateOrientation);
+updateOrientation();
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+canvas.addEventListener('pointerdown', () => { fullscreen.style.display = 'none'; }, { passive: true });
+fullscreen.addEventListener('click', async () => {
+  try {
+    if (canFullscreen) await enterFullscreen.call(document.documentElement);
+    if (touch && isFullscreen() && screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+  } catch (_) { /* Browsers without orientation locking continue in ordinary landscape. */ }
+  canvas.focus();
+});
+function fullscreenChanged() {
+  fullscreen.style.display = 'none';
+  if (unity && !isFullscreen()) unity.SendMessage('OfficeInput', 'OnWebFocusLost', '');
+  updateOrientation();
+}
+document.addEventListener('fullscreenchange', fullscreenChanged);
+document.addEventListener('webkitfullscreenchange', fullscreenChanged);
+const measured = [], observed = [];
+setInterval(() => {
+  const state = window.officeState;
+  if (!state) return;
+  canvas.dataset.state = JSON.stringify(state);
+  if (state.started && !state.paused && !state.ended) {
+    observed.push(state);
+    canvas.dataset.history = JSON.stringify(observed.slice(-120));
+    if (state.elapsed > 3) {
+      measured.push(state.fps);
+      canvas.dataset.fpsHistory = JSON.stringify(measured.slice(-120));
+    }
+  }
+  fullscreen.style.display = canFullscreen && (!state.started || state.paused || state.ended) && !isFullscreen() ? 'block' : 'none';
+}, 1000);
+createUnityInstance(canvas, {
+  dataUrl: 'Build/WebGL-mobile-staging.data', frameworkUrl: 'Build/WebGL-mobile-staging.framework.js', codeUrl: 'Build/WebGL-mobile-staging.wasm',
+  streamingAssetsUrl: 'StreamingAssets', companyName: 'After Hours Studio',
+  productName: '今天不加班', productVersion: '0.3.0', devicePixelRatio: 1,
+  webglContextAttributes: { powerPreference: 'high-performance' }
+}, progress => {
+  document.querySelector('#fill').style.width = progress * 100 + '%';
+  document.querySelector('#progress').textContent = Math.round(progress * 100) + '%';
+}).then(instance => {
+  unity = instance;
+  window.unityInstance = instance;
+  document.querySelector('#loading').remove();
+  fullscreen.style.display = canFullscreen ? 'block' : 'none';
+  canvas.focus();
+  wasPortrait = false;
+  updateOrientation();
+}).catch(error => {
+  const message = document.querySelector('#error');
+  message.style.display = 'block';
+  message.textContent = '游戏加载失败，请刷新后重试。\n' + String(error);
+});
+</script>
+</body>
+</html>
